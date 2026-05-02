@@ -1,0 +1,41 @@
+.container {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+  height: 100%;
+}
+
+.pane {
+  overflow: hidden;
+  height: 100%;
+  flex-shrink: 0;
+}
+
+.divider {
+  width: 5px;
+  background: rgba(255,255,255,0.06);
+  cursor: col-resize;
+  flex-shrink: 0;
+  position: relative;
+  transition: background 0.15s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.divider:hover,
+.dividerActive {
+  background: rgba(124, 138, 255, 0.3) !important;
+}
+
+.dividerHandle {
+  width: 3px;
+  height: 40px;
+  background: rgba(255,255,255,0.2);
+  border-radius: 2px;
+}
+
+.divider:hover .dividerHandle,
+.dividerActive .dividerHandle {
+  background: #7c8aff;
+}

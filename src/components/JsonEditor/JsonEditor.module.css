@@ -1,0 +1,61 @@
+.editorContainer {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: #1e1e2e;
+}
+
+.editorHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  background: #181825;
+  border-bottom: 1px solid #313244;
+  flex-shrink: 0;
+}
+
+.editorTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #cdd6f4;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: 'Inter', sans-serif;
+}
+
+.errorBadge {
+  background: #f38ba8;
+  color: #1e1e2e;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 10px;
+}
+
+.okBadge {
+  background: #a6e3a1;
+  color: #1e1e2e;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 10px;
+}
+
+.monacoWrapper {
+  flex: 1;
+  overflow: hidden;
+}
+
+.errorPanel {
+  background: #2d1a22;
+  border-top: 1px solid #f38ba8;
+  color: #f38ba8;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  padding: 8px 14px;
+  flex-shrink: 0;
+  max-height: 80px;
+  overflow-y: auto;
+}

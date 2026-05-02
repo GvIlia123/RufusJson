@@ -1,0 +1,55 @@
+.statusBar {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 14px;
+  background: linear-gradient(180deg, #15151f 0%, #0d0d18 100%);
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 11px;
+  font-family: 'Inter', sans-serif;
+  color: #888;
+  flex-shrink: 0;
+  user-select: none;
+  gap: 8px;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.label {
+  color: #666;
+}
+
+.value {
+  color: #cdd6f4;
+  font-weight: 500;
+}
+
+.divider {
+  width: 1px;
+  height: 14px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.warn {
+  color: #fab387;
+  font-weight: 500;
+}
+
+.error {
+  color: #f38ba8;
+  font-weight: 500;
+}
+
+.ok {
+  color: #a6e3a1;
+  font-weight: 500;
+}
