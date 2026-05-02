@@ -21,7 +21,7 @@ const IDEF0Block: React.FC<Props> = ({
 
   // Colors based on state
   const borderColor = isSelected ? '#1a6fd8' : '#2c2c2c';
-  const borderWidth = isSelected ? 2.5 : 1.5;
+  const borderWidth = isSelected ? 2 : 1;
   const bgColor = hasViolation ? '#fff7d6' : '#ffffff';
   const violationBorder = hasViolation && !isSelected ? '#e6a817' : borderColor;
   const textColor = '#1a1a1a';
@@ -36,7 +36,6 @@ const IDEF0Block: React.FC<Props> = ({
       onMouseDown={onMouseDown}
       onClick={onClick}
       style={{ cursor: 'grab' }}
-      filter={isSelected ? undefined : 'url(#block-shadow)'}
     >
       {/* Main rectangle */}
       {isDFDExternal ? (

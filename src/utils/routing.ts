@@ -18,16 +18,19 @@ export interface RoutedLink {
   points: [number, number][];
   fromExternal: boolean;
   toExternal: boolean;
-  externalLabelPos?: [number, number]; // where to render the floating external label
+  externalLabelPos?: [number, number];
+  externalPt?: [number, number]; // position of the free (external) endpoint for drag handle
 }
 
-const STUB = 24;            // length of the orthogonal stub leaving a port
-const EXT_STUB = 60;        // length of an external arrow stub (label sits before this)
-const PADDING = 16;         // padding around blocks for obstacle-avoidance
-const FRAME_TOP = 80;       // y of usable area top (below header)
-const FRAME_BOTTOM_PAD = 50;// bottom title-block height
-const FRAME_LEFT = 0;       // x of usable area left
-const FRAME_RIGHT_PAD = 0;  // not used now
+const STUB = 20;
+const EXT_STUB = 50;
+const PADDING = 16;
+const FRAME_TOP = 80;
+const FRAME_BOTTOM_PAD = 50;
+const FRAME_LEFT = 0;
+const FRAME_RIGHT_PAD = 0;
+const STAGGER = 44;
+const X_STEP = 36;
 
 /**
  * Compute the canonical IDEF0 side a link enters/leaves a block on, given its semantic type.
@@ -200,8 +203,9 @@ function orthogonalPath(
     pts.push([midX, sy]);
     pts.push([midX, ty]);
   } else if (!isSrcHoriz && !isDstHoriz) {
-    // Both vertical exits — need a horizontal corridor
-    const midY = findFreeY(sx, tx, (sy + ty) / 2, obstacles, bounds.yMin, bounds.yMax);
+    // Both vertical exits — place horizontal corridor near the destination (block face)
+    // so arrows bend close to the block, matching IDEF0 standard style.
+    const midY = findFreeY(sx, tx, ty, obstacles, bounds.yMin, bounds.yMax);
     pts.push([sx, midY]);
     pts.push([tx, midY]);
   } else if (isSrcHoriz && !isDstHoriz) {
@@ -241,6 +245,26 @@ function dedupePoints(pts: [number, number][]): [number, number][] {
     return cleaned;
   }
   return out;
+}
+
+/** Which side does the arrow exit `a` when heading toward `b`. */
+function inferExtSide(a: { x: number; y: number }, b: { x: number; y: number }): Side {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  return Math.abs(dy) >= Math.abs(dx) ? (dy > 0 ? 'bottom' : 'top') : (dx > 0 ? 'right' : 'left');
+}
+
+function sideAvailable(side: Side, portPos: { x: number; y: number }, bounds: { xMin: number; xMax: number; yMin: number; yMax: number }): number {
+  if (side === 'top')    return portPos.y - (bounds.yMin + 20);
+  if (side === 'bottom') return (bounds.yMax - 20) - portPos.y;
+  if (side === 'left')   return portPos.x - (bounds.xMin + 20);
+  return (bounds.xMax - 20) - portPos.x;
+}
+
+function computeStubLen(side: Side, portPos: { x: number; y: number }, total: number, idx: number, bounds: { xMin: number; xMax: number; yMin: number; yMax: number }): number {
+  const available = sideAvailable(side, portPos, bounds);
+  const base = EXT_STUB + STUB;
+  const eff = total <= 1 ? STAGGER : Math.min(STAGGER, Math.max(20, (available - base) / (total - 1)));
+  return base + idx * eff;
 }
 
 /**
@@ -335,68 +359,82 @@ export function routeLinks(
     }
 
     // ---- External endpoint placement ----
-    // For top/bottom external arrows we stagger by port index so labels don't overlap.
-    // Stagger step grows the stub length per index, giving each label its own row.
-    const STAGGER = 28;
+    let externalPt: [number, number] | undefined;
 
     if (!fromBlock && toBlock) {
-      // Arrow comes from outside the diagram into the block.
-      const side = toSide;
-      const portPos = toPt;
-      const k = `${link.to}-${side}`;
-      const total = portCounts.get(k) ?? 1;
-      const idx = portIdx.get(`${link.id}-to`) ?? 0;
-      // Stagger amount: outer ports get longer stubs so labels don't collide.
-      // Center port has shortest stub; outermost has longest.
-      const center = (total - 1) / 2;
-      const distFromCenter = Math.abs(idx - center);
-      const stubLen = EXT_STUB + STUB + distFromCenter * STAGGER;
-
-      if (side === 'left') {
-        fromPt = { x: Math.max(bounds.xMin + 8, portPos.x - stubLen), y: portPos.y };
-        fromSide = 'right';
-        externalLabelPos = [fromPt.x + 4, portPos.y - 6];
-      } else if (side === 'top') {
-        fromPt = { x: portPos.x, y: Math.max(bounds.yMin + 8, portPos.y - stubLen) };
-        fromSide = 'bottom';
-        externalLabelPos = [portPos.x + 4, fromPt.y - 4];
-      } else if (side === 'bottom') {
-        fromPt = { x: portPos.x, y: Math.min(bounds.yMax - 8, portPos.y + stubLen) };
-        fromSide = 'top';
-        externalLabelPos = [portPos.x + 4, fromPt.y + 14];
+      if (link.externalPt) {
+        fromPt = { x: link.externalPt[0], y: link.externalPt[1] };
+        fromSide = inferExtSide(fromPt, toPt);
+        externalLabelPos = [fromPt.x - 4, fromPt.y + 4];
       } else {
-        fromPt = { x: Math.min(bounds.xMax - 8, portPos.x + stubLen), y: portPos.y };
-        fromSide = 'left';
-        externalLabelPos = [fromPt.x - 4, portPos.y - 6];
+        const side = toSide;
+        const portPos = toPt;
+        const k = `${link.to}-${side}`;
+        const total = portCounts.get(k) ?? 1;
+        const idx = portIdx.get(`${link.id}-to`) ?? 0;
+        const stubLen = computeStubLen(side, portPos, total, idx, bounds);
+
+        if (side === 'left') {
+          fromPt = { x: Math.max(bounds.xMin + 8, portPos.x - stubLen), y: portPos.y };
+          fromSide = 'right';
+          externalLabelPos = [portPos.x - 8, portPos.y - 6];
+        } else if (side === 'top') {
+          const xShift = Math.min((total - 1 - idx) * X_STEP, Math.max(0, portPos.x - bounds.xMin - 12));
+          const fromX = Math.max(bounds.xMin + 8, portPos.x - xShift);
+          fromPt = { x: fromX, y: Math.max(bounds.yMin + 8, portPos.y - stubLen) };
+          fromSide = 'bottom';
+          externalLabelPos = [fromX - 4, fromPt.y + 12];
+        } else if (side === 'bottom') {
+          const xShift = Math.min((total - 1 - idx) * X_STEP, Math.max(0, portPos.x - bounds.xMin - 12));
+          const fromX = Math.max(bounds.xMin + 8, portPos.x - xShift);
+          fromPt = { x: fromX, y: Math.min(bounds.yMax - 8, portPos.y + stubLen) };
+          fromSide = 'top';
+          externalLabelPos = [fromX - 4, fromPt.y + 4];
+        } else {
+          fromPt = { x: Math.min(bounds.xMax - 8, portPos.x + stubLen), y: portPos.y };
+          fromSide = 'left';
+          externalLabelPos = [portPos.x + 8, portPos.y - 6];
+        }
       }
+      externalPt = [fromPt.x, fromPt.y];
+
     } else if (fromBlock && !toBlock) {
-      // Arrow goes from a block out to external.
-      const side = fromSide;
-      const portPos = fromPt;
-      const k = `${link.from}-${side}`;
-      const total = portCounts.get(k) ?? 1;
-      const idx = portIdx.get(`${link.id}-from`) ?? 0;
-      const center = (total - 1) / 2;
-      const distFromCenter = Math.abs(idx - center);
-      const stubLen = EXT_STUB + STUB + distFromCenter * STAGGER;
-
-      if (side === 'right') {
-        toPt = { x: Math.min(bounds.xMax - 8, portPos.x + stubLen), y: portPos.y };
-        toSide = 'left';
-        externalLabelPos = [toPt.x + 4, portPos.y - 6];
-      } else if (side === 'left') {
-        toPt = { x: Math.max(bounds.xMin + 8, portPos.x - stubLen), y: portPos.y };
-        toSide = 'right';
-        externalLabelPos = [toPt.x - 80, portPos.y - 6];
-      } else if (side === 'top') {
-        toPt = { x: portPos.x, y: Math.max(bounds.yMin + 8, portPos.y - stubLen) };
-        toSide = 'bottom';
-        externalLabelPos = [portPos.x + 4, toPt.y - 4];
+      if (link.externalPt) {
+        toPt = { x: link.externalPt[0], y: link.externalPt[1] };
+        toSide = inferExtSide(toPt, fromPt);
+        externalLabelPos = [toPt.x + 4, toPt.y + 4];
       } else {
-        toPt = { x: portPos.x, y: Math.min(bounds.yMax - 8, portPos.y + stubLen) };
-        toSide = 'top';
-        externalLabelPos = [portPos.x + 4, toPt.y + 14];
+        const side = fromSide;
+        const portPos = fromPt;
+        const k = `${link.from}-${side}`;
+        const total = portCounts.get(k) ?? 1;
+        const idx = portIdx.get(`${link.id}-from`) ?? 0;
+        const stubLen = computeStubLen(side, portPos, total, idx, bounds);
+
+        if (side === 'right') {
+          toPt = { x: Math.min(bounds.xMax - 8, portPos.x + stubLen), y: portPos.y };
+          toSide = 'left';
+          externalLabelPos = [portPos.x + 8, portPos.y - 6];
+        } else if (side === 'left') {
+          toPt = { x: Math.max(bounds.xMin + 8, portPos.x - stubLen), y: portPos.y };
+          toSide = 'right';
+          externalLabelPos = [portPos.x - 8, portPos.y - 6];
+        } else if (side === 'top') {
+          const xShift = Math.min((total - 1 - idx) * X_STEP, Math.max(0, portPos.x - bounds.xMin - 12));
+          const toX = Math.max(bounds.xMin + 8, portPos.x - xShift);
+          toPt = { x: toX, y: Math.max(bounds.yMin + 8, portPos.y - stubLen) };
+          toSide = 'bottom';
+          externalLabelPos = [toX - 4, toPt.y + 12];
+        } else {
+          const xShift = Math.min((total - 1 - idx) * X_STEP, Math.max(0, portPos.x - bounds.xMin - 12));
+          const toX = Math.max(bounds.xMin + 8, portPos.x - xShift);
+          toPt = { x: toX, y: Math.min(bounds.yMax - 8, portPos.y + stubLen) };
+          toSide = 'top';
+          externalLabelPos = [toX - 4, toPt.y + 4];
+        }
       }
+      externalPt = [toPt.x, toPt.y];
+
     } else if (!fromBlock && !toBlock) {
       // Both external — degenerate; just connect with a straight line at center.
       fromPt = { x: bounds.xMin + 60, y: bounds.yMin + 100 };
@@ -421,6 +459,8 @@ export function routeLinks(
 
     const points = orthogonalPath(fromPt, toPt, fromSide, toSide, useObstacles, bounds);
 
+    if (link.labelPos) externalLabelPos = link.labelPos;
+
     return {
       id: link.id,
       label: link.label,
@@ -429,6 +469,7 @@ export function routeLinks(
       fromExternal: link.from === 'external',
       toExternal: link.to === 'external',
       externalLabelPos,
+      externalPt,
     };
   });
 }

@@ -23,6 +23,15 @@ interface DragState {
   moved: boolean;
 }
 
+interface LinkDragState {
+  type: 'label' | 'externalPt';
+  linkId: string;
+  startClientX: number;
+  startClientY: number;
+  origX: number;
+  origY: number;
+}
+
 export const CANVAS_CONTENT_W = 1400;
 export const CANVAS_CONTENT_H = 900;
 
@@ -36,6 +45,7 @@ const Canvas: React.FC = () => {
   const [isPanning, setIsPanning] = useState(false);
   const [panStart, setPanStart] = useState({ x: 0, y: 0 });
   const [drag, setDrag] = useState<DragState | null>(null);
+  const [linkDrag, setLinkDrag] = useState<LinkDragState | null>(null);
 
   const diagramType: DiagramType = doc.document.type;
 
@@ -125,6 +135,22 @@ const Canvas: React.FC = () => {
         setPan({ x: e.clientX - panStart.x, y: e.clientY - panStart.y });
         return;
       }
+      if (linkDrag) {
+        const dx = (e.clientX - linkDrag.startClientX) / zoom;
+        const dy = (e.clientY - linkDrag.startClientY) / zoom;
+        const newX = linkDrag.origX + dx;
+        const newY = linkDrag.origY + dy;
+        const cur = useAppStore.getState().document;
+        const newLinks = cur.links.map((l) => {
+          if (l.id !== linkDrag.linkId) return l;
+          return linkDrag.type === 'label'
+            ? { ...l, labelPos: [newX, newY] as [number, number] }
+            : { ...l, externalPt: [newX, newY] as [number, number] };
+        });
+        const newDoc = { ...cur, links: newLinks };
+        useAppStore.setState({ document: newDoc, jsonText: JSON.stringify(newDoc, null, 2) });
+        return;
+      }
       if (drag) {
         const dxClient = e.clientX - drag.startClientX;
         const dyClient = e.clientY - drag.startClientY;
@@ -133,33 +159,31 @@ const Canvas: React.FC = () => {
         const dy = dyClient / zoom;
         const snappedX = Math.round((drag.origX + dx) / GRID_SIZE) * GRID_SIZE;
         const snappedY = Math.round((drag.origY + dy) / GRID_SIZE) * GRID_SIZE;
-        // Live update without pushing history
         const cur = useAppStore.getState().document;
         const newBlocks = cur.blocks.map((b) =>
           b.id === drag.blockId ? { ...b, x: snappedX, y: snappedY } : b
         );
         const newDoc = { ...cur, blocks: newBlocks };
-        useAppStore.setState({
-          document: newDoc,
-          jsonText: JSON.stringify(newDoc, null, 2),
-        });
+        useAppStore.setState({ document: newDoc, jsonText: JSON.stringify(newDoc, null, 2) });
         setDrag({ ...drag, moved: true });
       }
     },
-    [isPanning, panStart, drag, zoom]
+    [isPanning, panStart, linkDrag, drag, zoom]
   );
 
   const handleMouseUp = useCallback(() => {
     if (isPanning) setIsPanning(false);
+    if (linkDrag) {
+      setDocument(useAppStore.getState().document, true);
+      setLinkDrag(null);
+      return;
+    }
     if (drag) {
-      // Commit current position with history push
       const curDoc = useAppStore.getState().document;
-      if (drag.moved) {
-        setDocument(curDoc, true);
-      }
+      if (drag.moved) setDocument(curDoc, true);
       setDrag(null);
     }
-  }, [isPanning, drag, setDocument]);
+  }, [isPanning, drag, linkDrag, setDocument]);
 
   // ---- Block drag start ----
   const handleBlockMouseDown = useCallback(
@@ -179,6 +203,32 @@ const Canvas: React.FC = () => {
       });
     },
     [doc.blocks, setSelectedIds]
+  );
+
+  // ---- Link label drag start ----
+  const handleLabelMouseDown = useCallback(
+    (e: React.MouseEvent, linkId: string) => {
+      if (e.button !== 0) return;
+      const rl = routedLinks.find((r) => r.id === linkId);
+      if (!rl) return;
+      const link = doc.links.find((l) => l.id === linkId);
+      const [origX, origY] = (link?.labelPos ?? rl.externalLabelPos ?? [0, 0]) as [number, number];
+      setSelectedIds([linkId]);
+      setLinkDrag({ type: 'label', linkId, startClientX: e.clientX, startClientY: e.clientY, origX, origY });
+    },
+    [routedLinks, doc.links, setSelectedIds]
+  );
+
+  // ---- Link external-point drag start ----
+  const handleExternalPtMouseDown = useCallback(
+    (e: React.MouseEvent, linkId: string) => {
+      if (e.button !== 0) return;
+      const rl = routedLinks.find((r) => r.id === linkId);
+      if (!rl?.externalPt) return;
+      const [origX, origY] = rl.externalPt;
+      setLinkDrag({ type: 'externalPt', linkId, startClientX: e.clientX, startClientY: e.clientY, origX, origY });
+    },
+    [routedLinks]
   );
 
   // ---- Click empty space ----
@@ -304,7 +354,7 @@ const Canvas: React.FC = () => {
             x={0} y={0}
             width={CANVAS_CONTENT_W} height={CANVAS_CONTENT_H}
             fill="url(#grid-major)"
-            opacity={0.45}
+            opacity={0.18}
           />
 
           {/* Title Block (engineering frame) */}
@@ -320,6 +370,8 @@ const Canvas: React.FC = () => {
             diagramType={diagramType}
             selectedIds={selectedIds}
             onSelectLink={(id) => setSelectedIds([id])}
+            onLabelMouseDown={handleLabelMouseDown}
+            onExternalPtMouseDown={handleExternalPtMouseDown}
           />
 
           {/* Blocks */}

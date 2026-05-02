@@ -7,6 +7,8 @@ interface Props {
   diagramType: DiagramType;
   selectedIds: string[];
   onSelectLink: (id: string) => void;
+  onLabelMouseDown?: (e: React.MouseEvent, id: string) => void;
+  onExternalPtMouseDown?: (e: React.MouseEvent, id: string) => void;
 }
 
 const LINK_COLORS: Record<LinkType, string> = {
@@ -20,12 +22,40 @@ const LINK_COLORS: Record<LinkType, string> = {
 };
 
 /**
- * Build an SVG `d` for a polyline.
+ * Build an SVG `d` for an orthogonal polyline with rounded corners (radius r).
  */
-function buildPath(points: [number, number][]): string {
+function buildPath(points: [number, number][], r = 5): string {
   if (points.length === 0) return '';
-  const [first, ...rest] = points;
-  return `M ${first[0]} ${first[1]} ` + rest.map(([x, y]) => `L ${x} ${y}`).join(' ');
+  if (points.length === 1) return `M ${points[0][0]} ${points[0][1]}`;
+
+  let d = `M ${points[0][0]} ${points[0][1]}`;
+
+  for (let i = 1; i < points.length; i++) {
+    const prev = points[i - 1];
+    const curr = points[i];
+    const next = i < points.length - 1 ? points[i + 1] : null;
+
+    if (next) {
+      const dx1 = curr[0] - prev[0], dy1 = curr[1] - prev[1];
+      const len1 = Math.abs(dx1) + Math.abs(dy1);
+      const dx2 = next[0] - curr[0], dy2 = next[1] - curr[1];
+      const len2 = Math.abs(dx2) + Math.abs(dy2);
+      if (len1 > 0 && len2 > 0) {
+        const cr = Math.min(r, len1 / 2, len2 / 2);
+        const bx = curr[0] - (dx1 / len1) * cr;
+        const by = curr[1] - (dy1 / len1) * cr;
+        const ax = curr[0] + (dx2 / len2) * cr;
+        const ay = curr[1] + (dy2 / len2) * cr;
+        d += ` L ${bx} ${by} Q ${curr[0]} ${curr[1]} ${ax} ${ay}`;
+      } else {
+        d += ` L ${curr[0]} ${curr[1]}`;
+      }
+    } else {
+      d += ` L ${curr[0]} ${curr[1]}`;
+    }
+  }
+
+  return d;
 }
 
 /**
@@ -49,7 +79,7 @@ function wrapLabel(text: string, maxLen = 22): string[] {
   return lines;
 }
 
-const ArrowLayer: React.FC<Props> = ({ routedLinks, diagramType: _diagramType, selectedIds, onSelectLink }) => {
+const ArrowLayer: React.FC<Props> = ({ routedLinks, diagramType: _diagramType, selectedIds, onSelectLink, onLabelMouseDown, onExternalPtMouseDown }) => {
   const handleLinkClick = useCallback(
     (e: React.MouseEvent, id: string) => {
       e.stopPropagation();
@@ -68,15 +98,16 @@ const ArrowLayer: React.FC<Props> = ({ routedLinks, diagramType: _diagramType, s
         const pathD = buildPath(link.points);
 
         // ---- Label position ----
-        // For arrows with external endpoint we use the supplied externalLabelPos
-        // which sits next to the stub (per IDEF0 reference style).
+        const lines = wrapLabel(link.label, 22);
         let labelX: number;
         let labelY: number;
-        let textAnchor: 'start' | 'middle' | 'end' = 'middle';
+        let textAnchor: 'start' | 'middle' | 'end' = 'start';
 
         if (link.externalLabelPos) {
           [labelX, labelY] = link.externalLabelPos;
-          textAnchor = 'start';
+          const isVertical = link.type === 'control' || link.type === 'mechanism';
+          textAnchor = isVertical || link.type === 'input' ? 'end' : 'start';
+          if (!isVertical && lines.length > 1) labelY -= (lines.length - 1) * 12;
         } else {
           // Use mid-segment label (longest segment middle)
           let bestLen = 0;
@@ -100,8 +131,6 @@ const ArrowLayer: React.FC<Props> = ({ routedLinks, diagramType: _diagramType, s
           if (!isHorizontal) labelX = mid[0] + 6;
         }
 
-        const lines = wrapLabel(link.label, 22);
-
         return (
           <g key={link.id} className="link-group" onClick={(e) => handleLinkClick(e, link.id)}>
             {/* Hit area */}
@@ -124,43 +153,42 @@ const ArrowLayer: React.FC<Props> = ({ routedLinks, diagramType: _diagramType, s
               markerEnd={isSelected ? 'url(#arrowhead-selected)' : 'url(#arrowhead)'}
             />
 
-            {/* Label */}
+            {/* Label — draggable */}
             {lines.length > 0 && (
-              <g style={{ pointerEvents: 'none', userSelect: 'none' }}>
-                {/* Halo for legibility */}
+              <g
+                style={{ cursor: onLabelMouseDown ? 'move' : 'default', userSelect: 'none' }}
+                onMouseDown={(e) => { e.stopPropagation(); onLabelMouseDown?.(e, link.id); }}
+              >
                 <text
-                  x={labelX}
-                  y={labelY}
-                  textAnchor={textAnchor}
-                  fontSize={10}
+                  x={labelX} y={labelY} textAnchor={textAnchor} fontSize={10}
                   fontFamily="'Inter', Arial, sans-serif"
-                  stroke="#f5f0e8"
-                  strokeWidth={3}
-                  fill="#f5f0e8"
-                  paintOrder="stroke"
+                  stroke="#f5f0e8" strokeWidth={3} fill="#f5f0e8" paintOrder="stroke"
                 >
                   {lines.map((line, i) => (
-                    <tspan key={i} x={labelX} dy={i === 0 ? 0 : 12}>
-                      {line}
-                    </tspan>
+                    <tspan key={i} x={labelX} dy={i === 0 ? 0 : 12}>{line}</tspan>
                   ))}
                 </text>
                 <text
-                  x={labelX}
-                  y={labelY}
-                  textAnchor={textAnchor}
-                  fontSize={10}
+                  x={labelX} y={labelY} textAnchor={textAnchor} fontSize={10}
                   fill={isSelected ? '#1a6fd8' : '#1a1a1a'}
                   fontFamily="'Inter', Arial, sans-serif"
                   fontWeight={isSelected ? 600 : 400}
                 >
                   {lines.map((line, i) => (
-                    <tspan key={i} x={labelX} dy={i === 0 ? 0 : 12}>
-                      {line}
-                    </tspan>
+                    <tspan key={i} x={labelX} dy={i === 0 ? 0 : 12}>{line}</tspan>
                   ))}
                 </text>
               </g>
+            )}
+
+            {/* External endpoint drag handle (visible when selected) */}
+            {isSelected && link.externalPt && (
+              <circle
+                cx={link.externalPt[0]} cy={link.externalPt[1]} r={5}
+                fill="white" stroke="#1a6fd8" strokeWidth={1.5}
+                style={{ cursor: 'grab' }}
+                onMouseDown={(e) => { e.stopPropagation(); onExternalPtMouseDown?.(e, link.id); }}
+              />
             )}
           </g>
         );

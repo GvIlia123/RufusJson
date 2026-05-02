@@ -21,7 +21,7 @@ const TitleBlock: React.FC<Props> = ({ doc, width, height }) => {
   const border = '#2c2c2c';
   const textColor = '#1a1a1a';
   const bgColor = '#f5f0e8';
-  const lineW = 1.5;
+  const lineW = 1;
 
   // Header layout
   const col1W = 200; // USED AT / AUTHOR / PROJECT / NOTES

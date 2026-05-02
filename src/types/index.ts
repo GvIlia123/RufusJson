@@ -41,15 +41,16 @@ export interface ERDAttribute {
 
 export interface LinkData {
   id: string;
-  from: string;       // block id or 'external'
-  to: string;         // block id or 'external'
+  from: string;
+  to: string;
   type: LinkType;
   label: string;
-  fromPort?: number;  // port index on source side
-  toPort?: number;    // port index on dest side
-  tunnel?: string[];  // ids of merged links (tunneling)
-  // ERD
+  fromPort?: number;
+  toPort?: number;
+  tunnel?: string[];
   cardinality?: '1:1' | '1:M' | 'M:M';
+  labelPos?: [number, number];    // manual label position override
+  externalPt?: [number, number];  // manual external endpoint override
 }
 
 export interface DiagramDocument {
