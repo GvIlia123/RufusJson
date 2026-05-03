@@ -352,11 +352,13 @@ export function routeLinks(
 ): RoutedLink[] {
   const blockMap = new Map(blocks.map((b) => [b.id, b]));
 
-  // ---- 0. Pre-pass: assign each loop link its index within its parallel group ----
-  // Group key: "fromId→toId:side". Index grows per link in arrival order.
-  const loopGroupIdx = new Map<string, number>();
+  // ---- 0. Pre-pass: assign each loop link its 1-based index and group size ----
+  // Group key: "fromId→toId:side". Index starts from 1 so every arrow is offset from base.
+  const loopGroupIdx = new Map<string, number>();  // 1-based index within group
+  const loopGroupSize = new Map<string, number>();  // total arrows in group
   {
     const groupCount = new Map<string, number>();
+    const linkGroupKey = new Map<string, string>();
     for (const l of links) {
       if (l.from === 'external' || l.to === 'external') continue;
       if (!blockMap.has(l.from) || !blockMap.has(l.to)) continue;
@@ -364,9 +366,14 @@ export function routeLinks(
       const dSide = resolvedDstSide(l, blockMap);
       if (fSide !== dSide) continue;
       const key = `${l.from}→${l.to}:${fSide}`;
-      const idx = groupCount.get(key) ?? 0;
-      loopGroupIdx.set(l.id, idx);
-      groupCount.set(key, idx + 1);
+      const cnt = (groupCount.get(key) ?? 0) + 1;
+      loopGroupIdx.set(l.id, cnt);
+      linkGroupKey.set(l.id, key);
+      groupCount.set(key, cnt);
+    }
+    for (const l of links) {
+      const key = linkGroupKey.get(l.id);
+      if (key !== undefined) loopGroupSize.set(l.id, groupCount.get(key) ?? 1);
     }
   }
 
@@ -542,7 +549,17 @@ export function routeLinks(
     // П-shaped loop when both block-faces are the same side (e.g. left→left, right→right)
     let points: [number, number][];
     if (fromBlock && toBlock && fromSide === toSide) {
-      const gIdx = loopGroupIdx.get(link.id) ?? 0;
+      const gIdx = loopGroupIdx.get(link.id) ?? 1;
+      const gTotal = loopGroupSize.get(link.id) ?? 1;
+      // Redistribute port positions within the loop group using group-local i/(N+1) fraction
+      const t = gIdx / (gTotal + 1);
+      if (fromSide === 'left' || fromSide === 'right') {
+        fromPt = { x: fromPt.x, y: (fromBlock.y ?? 0) + (fromBlock.height ?? BLOCK_DEFAULT_HEIGHT) * t };
+        toPt   = { x: toPt.x,   y: (toBlock.y   ?? 0) + (toBlock.height   ?? BLOCK_DEFAULT_HEIGHT) * t };
+      } else {
+        fromPt = { x: (fromBlock.x ?? 0) + (fromBlock.width ?? BLOCK_DEFAULT_WIDTH) * t, y: fromPt.y };
+        toPt   = { x: (toBlock.x   ?? 0) + (toBlock.width   ?? BLOCK_DEFAULT_WIDTH) * t, y: toPt.y   };
+      }
       points = loopPath(fromPt, toPt, fromSide, fromBlock, toBlock, linkSpacing, gIdx, parallelOffset);
     } else {
       const useObstacles = !!fromBlock && !!toBlock
