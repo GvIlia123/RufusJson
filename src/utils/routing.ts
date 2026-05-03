@@ -253,6 +253,78 @@ function inferExtSide(a: { x: number; y: number }, b: { x: number; y: number }):
   return Math.abs(dy) >= Math.abs(dx) ? (dy > 0 ? 'bottom' : 'top') : (dx > 0 ? 'right' : 'left');
 }
 
+/** True when two blocks share any x-range (one above the other). */
+function blocksOverlapX(a: BlockData, b: BlockData): boolean {
+  const aL = a.x ?? 0, aR = aL + (a.width ?? BLOCK_DEFAULT_WIDTH);
+  const bL = b.x ?? 0, bR = bL + (b.width ?? BLOCK_DEFAULT_WIDTH);
+  return Math.min(aR, bR) > Math.max(aL, bL);
+}
+
+/** Which face a link exits its source block, respecting explicit override and auto-detection. */
+function resolvedSrcSide(l: LinkData, bm: Map<string, BlockData>): Side {
+  if (l.fromSide) return l.fromSide;
+  if (l.from !== 'external' && l.to !== 'external') {
+    const src = bm.get(l.from), dst = bm.get(l.to);
+    if (src && dst && blocksOverlapX(src, dst)) {
+      if (l.type === 'input')  return 'left';
+      if (l.type === 'output') return 'right';
+    }
+  }
+  return srcSideForType(l.type);
+}
+
+/** Which face a link enters its target block, respecting explicit override and auto-detection. */
+function resolvedDstSide(l: LinkData, bm: Map<string, BlockData>): Side {
+  if (l.toSide) return l.toSide;
+  if (l.from !== 'external' && l.to !== 'external') {
+    const src = bm.get(l.from), dst = bm.get(l.to);
+    if (src && dst && blocksOverlapX(src, dst)) {
+      if (l.type === 'input')  return 'left';
+      if (l.type === 'output') return 'right';
+    }
+  }
+  return destSideForType(l.type);
+}
+
+/**
+ * Build a П-shaped (loop) path for block-to-block connections that exit and enter
+ * the same face. Each arrow in a parallel group is offset by groupIdx * parallelOffset
+ * so that multiple arrows form clearly separated nested rings.
+ */
+function loopPath(
+  fromPt: { x: number; y: number },
+  toPt:   { x: number; y: number },
+  side: Side,
+  src: BlockData,
+  dst: BlockData,
+  spacing: number,
+  groupIdx: number,
+  parallelOffset: number
+): [number, number][] {
+  const off = groupIdx * parallelOffset;
+  if (side === 'left') {
+    const corridorX = Math.min(src.x ?? 0, dst.x ?? 0) - spacing - off;
+    return dedupePoints([[fromPt.x, fromPt.y], [corridorX, fromPt.y], [corridorX, toPt.y], [toPt.x, toPt.y]]);
+  }
+  if (side === 'right') {
+    const corridorX = Math.max(
+      (src.x ?? 0) + (src.width  ?? BLOCK_DEFAULT_WIDTH),
+      (dst.x ?? 0) + (dst.width  ?? BLOCK_DEFAULT_WIDTH)
+    ) + spacing + off;
+    return dedupePoints([[fromPt.x, fromPt.y], [corridorX, fromPt.y], [corridorX, toPt.y], [toPt.x, toPt.y]]);
+  }
+  if (side === 'top') {
+    const corridorY = Math.min(src.y ?? 0, dst.y ?? 0) - spacing - off;
+    return dedupePoints([[fromPt.x, fromPt.y], [fromPt.x, corridorY], [toPt.x, corridorY], [toPt.x, toPt.y]]);
+  }
+  // bottom
+  const corridorY = Math.max(
+    (src.y ?? 0) + (src.height ?? BLOCK_DEFAULT_HEIGHT),
+    (dst.y ?? 0) + (dst.height ?? BLOCK_DEFAULT_HEIGHT)
+  ) + spacing + off;
+  return dedupePoints([[fromPt.x, fromPt.y], [fromPt.x, corridorY], [toPt.x, corridorY], [toPt.x, toPt.y]]);
+}
+
 function sideAvailable(side: Side, portPos: { x: number; y: number }, bounds: { xMin: number; xMax: number; yMin: number; yMax: number }): number {
   if (side === 'top')    return portPos.y - (bounds.yMin + 20);
   if (side === 'bottom') return (bounds.yMax - 20) - portPos.y;
@@ -274,9 +346,29 @@ export function routeLinks(
   links: LinkData[],
   blocks: BlockData[],
   canvasWidth: number,
-  canvasHeight: number
+  canvasHeight: number,
+  linkSpacing = 100,
+  parallelOffset = 30
 ): RoutedLink[] {
   const blockMap = new Map(blocks.map((b) => [b.id, b]));
+
+  // ---- 0. Pre-pass: assign each loop link its index within its parallel group ----
+  // Group key: "fromId→toId:side". Index grows per link in arrival order.
+  const loopGroupIdx = new Map<string, number>();
+  {
+    const groupCount = new Map<string, number>();
+    for (const l of links) {
+      if (l.from === 'external' || l.to === 'external') continue;
+      if (!blockMap.has(l.from) || !blockMap.has(l.to)) continue;
+      const fSide = resolvedSrcSide(l, blockMap);
+      const dSide = resolvedDstSide(l, blockMap);
+      if (fSide !== dSide) continue;
+      const key = `${l.from}→${l.to}:${fSide}`;
+      const idx = groupCount.get(key) ?? 0;
+      loopGroupIdx.set(l.id, idx);
+      groupCount.set(key, idx + 1);
+    }
+  }
 
   // ---- 1. Distribute ports among each (block, side) pair, deterministic by link ID ----
   type PortKey = string;
@@ -286,11 +378,11 @@ export function routeLinks(
   // First pass: count
   for (const l of links) {
     if (l.from !== 'external' && blockMap.has(l.from)) {
-      const k = `${l.from}-${srcSideForType(l.type)}`;
+      const k = `${l.from}-${resolvedSrcSide(l, blockMap)}`;
       portCounts.set(k, (portCounts.get(k) ?? 0) + 1);
     }
     if (l.to !== 'external' && blockMap.has(l.to)) {
-      const k = `${l.to}-${destSideForType(l.type)}`;
+      const k = `${l.to}-${resolvedDstSide(l, blockMap)}`;
       portCounts.set(k, (portCounts.get(k) ?? 0) + 1);
     }
   }
@@ -298,13 +390,13 @@ export function routeLinks(
   const assigned = new Map<PortKey, number>();
   for (const l of links) {
     if (l.from !== 'external' && blockMap.has(l.from)) {
-      const k = `${l.from}-${srcSideForType(l.type)}`;
+      const k = `${l.from}-${resolvedSrcSide(l, blockMap)}`;
       const i = assigned.get(k) ?? 0;
       assigned.set(k, i + 1);
       portIdx.set(`${l.id}-from`, i);
     }
     if (l.to !== 'external' && blockMap.has(l.to)) {
-      const k = `${l.to}-${destSideForType(l.type)}`;
+      const k = `${l.to}-${resolvedDstSide(l, blockMap)}`;
       const i = assigned.get(k) ?? 0;
       assigned.set(k, i + 1);
       portIdx.set(`${l.id}-to`, i);
@@ -332,22 +424,21 @@ export function routeLinks(
     let toSide: Side;
     let externalLabelPos: [number, number] | undefined;
 
-    // Compute internal port position (for the non-external endpoint)
+    // Compute internal port position (respects fromSide/toSide overrides and auto-detection)
     if (toBlock) {
-      const side = destSideForType(link.type);
+      const side = resolvedDstSide(link, blockMap);
       toSide = side;
       const k = `${link.to}-${side}`;
       const total = portCounts.get(k) ?? 1;
       const idx = portIdx.get(`${link.id}-to`) ?? 0;
       toPt = getPortPosition(toBlock, side, idx, total);
     } else {
-      // External destination — placeholder, computed below
       toSide = 'left';
       toPt = { x: 0, y: 0 };
     }
 
     if (fromBlock) {
-      const side = srcSideForType(link.type);
+      const side = resolvedSrcSide(link, blockMap);
       fromSide = side;
       const k = `${link.from}-${side}`;
       const total = portCounts.get(k) ?? 1;
@@ -375,9 +466,10 @@ export function routeLinks(
         const stubLen = computeStubLen(side, portPos, total, idx, bounds);
 
         if (side === 'left') {
-          fromPt = { x: Math.max(bounds.xMin + 8, portPos.x - stubLen), y: portPos.y };
+          // Fixed stub (linkSpacing), label at external end — gives IDEF0 shelf look
+          fromPt = { x: Math.max(bounds.xMin + 8, portPos.x - linkSpacing), y: portPos.y };
           fromSide = 'right';
-          externalLabelPos = [portPos.x - 8, portPos.y - 6];
+          externalLabelPos = [fromPt.x + 4, portPos.y - 6];
         } else if (side === 'top') {
           const xShift = Math.min((total - 1 - idx) * X_STEP, Math.max(0, portPos.x - bounds.xMin - 12));
           const fromX = Math.max(bounds.xMin + 8, portPos.x - xShift);
@@ -391,9 +483,10 @@ export function routeLinks(
           fromSide = 'top';
           externalLabelPos = [fromX - 4, fromPt.y + 4];
         } else {
-          fromPt = { x: Math.min(bounds.xMax - 8, portPos.x + stubLen), y: portPos.y };
+          // side === 'right': unusual (external arriving from the right)
+          fromPt = { x: Math.min(bounds.xMax - 8, portPos.x + linkSpacing), y: portPos.y };
           fromSide = 'left';
-          externalLabelPos = [portPos.x + 8, portPos.y - 6];
+          externalLabelPos = [fromPt.x - 4, portPos.y - 6];
         }
       }
       externalPt = [fromPt.x, fromPt.y];
@@ -412,13 +505,14 @@ export function routeLinks(
         const stubLen = computeStubLen(side, portPos, total, idx, bounds);
 
         if (side === 'right') {
-          toPt = { x: Math.min(bounds.xMax - 8, portPos.x + stubLen), y: portPos.y };
+          // Fixed stub (linkSpacing), label near block edge — output label column
+          toPt = { x: Math.min(bounds.xMax - 8, portPos.x + linkSpacing), y: portPos.y };
           toSide = 'left';
           externalLabelPos = [portPos.x + 8, portPos.y - 6];
         } else if (side === 'left') {
-          toPt = { x: Math.max(bounds.xMin + 8, portPos.x - stubLen), y: portPos.y };
+          toPt = { x: Math.max(bounds.xMin + 8, portPos.x - linkSpacing), y: portPos.y };
           toSide = 'right';
-          externalLabelPos = [portPos.x - 8, portPos.y - 6];
+          externalLabelPos = [toPt.x + 4, portPos.y - 6];
         } else if (side === 'top') {
           const xShift = Math.min((total - 1 - idx) * X_STEP, Math.max(0, portPos.x - bounds.xMin - 12));
           const toX = Math.max(bounds.xMin + 8, portPos.x - xShift);
@@ -445,19 +539,24 @@ export function routeLinks(
 
     // For external endpoints we don't want obstacle-avoidance to push the line through the block grid;
     // but for internal-to-internal, we do.
-    const useObstacles = !!fromBlock && !!toBlock
-      ? obstacles.filter((r) => {
-          // Exclude src and dest blocks themselves from obstacle list
-          const fbx = (fromBlock!.x ?? 0) - PADDING;
-          const fby = (fromBlock!.y ?? 0) - PADDING;
-          const tbx = (toBlock!.x ?? 0) - PADDING;
-          const tby = (toBlock!.y ?? 0) - PADDING;
-          return !((Math.abs(r.x - fbx) < 1 && Math.abs(r.y - fby) < 1) ||
-                   (Math.abs(r.x - tbx) < 1 && Math.abs(r.y - tby) < 1));
-        })
-      : [];
-
-    const points = orthogonalPath(fromPt, toPt, fromSide, toSide, useObstacles, bounds);
+    // П-shaped loop when both block-faces are the same side (e.g. left→left, right→right)
+    let points: [number, number][];
+    if (fromBlock && toBlock && fromSide === toSide) {
+      const gIdx = loopGroupIdx.get(link.id) ?? 0;
+      points = loopPath(fromPt, toPt, fromSide, fromBlock, toBlock, linkSpacing, gIdx, parallelOffset);
+    } else {
+      const useObstacles = !!fromBlock && !!toBlock
+        ? obstacles.filter((r) => {
+            const fbx = (fromBlock!.x ?? 0) - PADDING;
+            const fby = (fromBlock!.y ?? 0) - PADDING;
+            const tbx = (toBlock!.x ?? 0) - PADDING;
+            const tby = (toBlock!.y ?? 0) - PADDING;
+            return !((Math.abs(r.x - fbx) < 1 && Math.abs(r.y - fby) < 1) ||
+                     (Math.abs(r.x - tbx) < 1 && Math.abs(r.y - tby) < 1));
+          })
+        : [];
+      points = orthogonalPath(fromPt, toPt, fromSide, toSide, useObstacles, bounds);
+    }
 
     if (link.labelPos) externalLabelPos = link.labelPos;
 

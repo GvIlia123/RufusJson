@@ -106,7 +106,7 @@ const ArrowLayer: React.FC<Props> = ({ routedLinks, diagramType: _diagramType, s
         if (link.externalLabelPos) {
           [labelX, labelY] = link.externalLabelPos;
           const isVertical = link.type === 'control' || link.type === 'mechanism';
-          textAnchor = isVertical || link.type === 'input' ? 'end' : 'start';
+          textAnchor = isVertical ? 'end' : 'start';
           if (!isVertical && lines.length > 1) labelY -= (lines.length - 1) * 12;
         } else {
           // Use mid-segment label (longest segment middle)

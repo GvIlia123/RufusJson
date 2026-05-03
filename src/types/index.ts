@@ -14,6 +14,8 @@ export interface DocumentMeta {
   status?: NotationStatus;
   reader?: string;
   number?: string;
+  linkSpacing?: number;
+  parallelOffset?: number;
 }
 
 export interface BlockData {
@@ -49,6 +51,8 @@ export interface LinkData {
   toPort?: number;
   tunnel?: string[];
   cardinality?: '1:1' | '1:M' | 'M:M';
+  fromSide?: 'left' | 'right' | 'top' | 'bottom'; // explicit exit face on source block
+  toSide?: 'left' | 'right' | 'top' | 'bottom';   // explicit entry face on target block
   labelPos?: [number, number];    // manual label position override
   externalPt?: [number, number];  // manual external endpoint override
 }

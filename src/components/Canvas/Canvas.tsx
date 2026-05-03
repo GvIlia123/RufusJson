@@ -63,8 +63,8 @@ const Canvas: React.FC = () => {
 
   // Routed links
   const routedLinks = useMemo(
-    () => routeLinks(doc.links, blocks, CANVAS_CONTENT_W, CANVAS_CONTENT_H),
-    [doc.links, blocks]
+    () => routeLinks(doc.links, blocks, CANVAS_CONTENT_W, CANVAS_CONTENT_H, doc.document.linkSpacing, doc.document.parallelOffset),
+    [doc.links, blocks, doc.document.linkSpacing, doc.document.parallelOffset]
   );
 
   // ---- Wheel zoom (centered at cursor) ----
